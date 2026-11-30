@@ -217,6 +217,20 @@ def read_launches():
     return out
 
 
+PHASES = ("chat", "research", "spec", "build", "review", "done")
+
+
+def read_phase(sid):
+    """Work phase a session declared in ~/.megavibe/phase/<session id>: one line, `<phase>` or `<epoch>\t<phase>`
+    with phase one of PHASES. Anything else (missing, odd, oversized) is None. Whoever writes the file owns it."""
+    try:
+        with open(os.path.join(HOME, ".megavibe/phase", sid)) as fh:
+            fields = fh.read(200).split("\n", 1)[0].split()
+    except (OSError, ValueError):   # ValueError: undecodable bytes; a bad marker must not drop the session card
+        return None
+    return next((f for f in fields if f in PHASES), None)
+
+
 def background_shells(pid, parent, comm, running):
     """Approximate count of background work: shells running directly under the session's claude process.
     Monitors and background Bash commands run that way (checked on one live session, 2026-11-23); a command
@@ -596,6 +610,7 @@ def session_row(s, parent, panes):
         "startedAt": started if isinstance(started, (int, float)) else None, "updatedAt": s.get("updatedAt"),
         "where": locate(pid, parent, panes), "model": t["model"], "provider": provider(t["model"]),
         "agents": len(t["agents"]), "agentList": t["agents"], "attention": attention,
+        "phase": read_phase(sid),
     }
 
 

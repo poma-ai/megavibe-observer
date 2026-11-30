@@ -280,6 +280,7 @@
           {:else}
             <span class="badge {s.status}">{s.status}</span>
           {/if}
+          {#if s.phase}<span class="badge phase {s.phase}" title="work phase set by the session">{s.phase}</span>{/if}
         </div>
         <p class="path" title={s.cwd}>{short(s.cwd)}</p>
         <dl>
@@ -543,6 +544,9 @@
   .path { margin:4px 0 12px; color:var(--mut); font:12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .badge { padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; background:color-mix(in srgb, currentColor 16%, transparent); }
   .badge.idle { color:var(--ok); } .badge.busy { color:var(--busy); } .badge.warn { color:var(--warn); } .badge.crit { color:var(--crit); }
+  .badge.phase { border:1px solid currentColor; background:none; margin-left:6px; text-transform:uppercase; font-size:11px; }
+  .badge.phase.done { color:var(--ok); }
+  .badge.phase.chat { border-color:transparent; opacity:.55; }
   .badge.busy::before { content:''; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:currentColor; animation:pulse 1.2s infinite; }
   @keyframes pulse { 50% { opacity:.25; } }
   dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px 16px; margin:0; }

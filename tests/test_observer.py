@@ -37,6 +37,9 @@ def setUpModule():
         os.makedirs(os.path.join(home, ".claude", "projects", proj), exist_ok=True)
         with open(os.path.join(home, ".claude", "projects", proj, sid + ".jsonl"), "w") as f:
             f.write(json.dumps({"type": "user", "cwd": cwd, "gitBranch": "main", "timestamp": "2026-11-23T09:00:00.000Z"}) + "\n")
+    os.makedirs(os.path.join(home, ".megavibe", "phase"))
+    with open(os.path.join(home, ".megavibe", "phase", SID), "w") as f:
+        f.write("1796032014\treview\n")
     dist = os.path.join(TMP, "dist")
     os.makedirs(os.path.join(dist, "assets"))
     with open(os.path.join(dist, "index.html"), "w") as f:
@@ -98,6 +101,7 @@ class Observer(unittest.TestCase):
         local, far = d["hosts"]
         self.assertTrue(local["ok"])
         self.assertIn("fake", [s["name"] for s in local["sessions"]])
+        self.assertEqual([s["phase"] for s in local["sessions"] if s["name"] == "fake"], ["review"])
         self.assertFalse(far["ok"])
         self.assertIn("Permission denied", far["error"])     # the remote's last stderr line, not a crash
 

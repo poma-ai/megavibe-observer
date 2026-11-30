@@ -25,10 +25,10 @@ Limits:
 
 Use `telemetry/metrics.sh start|stop|status|remove`, or the status bar (see below). It runs the container `megavibe-metrics` with:
 - Grafana on `127.0.0.1:47430`, OTLP gRPC on `127.0.0.1:47317`, OTLP HTTP on `127.0.0.1:47318`. Override with `METRICS_GRAFANA_PORT`, `METRICS_OTLP_GRPC_PORT`, `METRICS_OTLP_HTTP_PORT` (the plugin reads `METRICS_GRAFANA_PORT` too; the web UI link has the port compiled in, `metricsUrl` in `ui/src/App.svelte`).
-- All data in `telemetry/data/` (gitignored). Wipe history by stopping the container and deleting that folder.
+- All data in the Docker volume `megavibe-metrics-data`, which `metrics.sh remove` leaves alone. Wipe history with `metrics.sh remove`, then `docker volume remove megavibe-metrics-data`. A container created before the volume existed (it mounts `telemetry/data/`) makes `start` stop with a message: run `remove` then `start`, and the existing `telemetry/data/` is copied into the volume once. The folder is left in place; delete it yourself once the history shows up.
 - The dashboard provisioned from `telemetry/dashboard.json` through `telemetry/provisioning/dashboards.yaml`, so a fresh data folder still has it. `allowUiUpdates` is on, but edits made in the UI are lost on recreate; change the JSON instead.
 
-Grafana login is admin / admin on first start, change it. `docker stop` keeps the container; `remove` deletes the container, not `telemetry/data/`. After changing ports, run `remove` then `start`, and update the endpoint in both client configs below.
+Grafana login is admin / admin on first start, change it. `docker stop` keeps the container; `remove` deletes the container, not the volume. After changing ports, run `remove` then `start`, and update the endpoint in both client configs below.
 
 Status bar (SwiftBar and Argos menus, not Waybar): "Start metrics" when Grafana's port is closed, "Open Metrics" and "Stop metrics" when it answers. The web UI header has a "Metrics" link that opens the dashboard in a new tab. Both are shown regardless of whether the stack is up in the UI, so the link can lead to a dead page.
 

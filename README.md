@@ -75,3 +75,4 @@ Claude Code and Codex can export metrics and events to a local Grafana stack (`t
 - Sub-sessions are linked through megavibe's launch records (`~/.megavibe/launches/`, written by the `megavibe` wrapper) and, as a fallback, by process ancestry. Sessions started before that change have no record.
 - "Background shells" is an approximate count (monitors and background commands run as shells under the session). Commands started with `exec` are missed.
 - Free disk below 8 GB marks every session on that host as blocked.
+- A session can show a work phase pill (`chat`, `research`, `spec`, `build`, `review` or `done`) if something writes it to `~/.megavibe/phase/<session id>`: one line, `<phase>` or `<epoch>	<phase>`. The observer only reads it and never expires it, so whoever writes it must reset it (for example to `chat`). A missing or unreadable file shows no pill.
