@@ -18,8 +18,13 @@ case "${1:-status}" in
     if docker inspect "$NAME" >/dev/null 2>&1; then
       case " $(docker inspect -f '{{range .Mounts}}{{.Name}}:{{.Destination}} {{end}}' "$NAME") " in
         *" $VOL:/data "*) ;;
-        *) echo "$NAME predates the named volume: run '$0 remove' then '$0 start' (history in telemetry/data is copied once)" >&2; exit 1 ;;
+        *) # Created before the named volume: its data is in the telemetry/data bind mount, so replacing the container loses nothing.
+           # Stopped first so the copy below never reads files Loki and Prometheus are writing.
+           docker stop "$NAME" >/dev/null 2>&1 || true
+           docker rm "$NAME" >/dev/null ;;
       esac
+    fi
+    if docker inspect "$NAME" >/dev/null 2>&1; then
       running || docker start "$NAME" >/dev/null
       exit 0
     fi
