@@ -273,6 +273,7 @@
         onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(s); } }}>
         <div class="top">
           <h2 title={s.name}><span class="nm">{s.name}</span>{#if s.launchedBy}<span class="tag" title="started by the megavibe wrapper">megavibe</span>{/if}</h2>
+          {#if s.phase}<span class="badge phase {s.phase}" title="work phase set by the session">{s.phase}</span>{/if}
           {#if s.attention}
             <span class="badge warn" title={s.attention.why}>waiting</span>
           {:else if s.diskLevel === 'critical'}
@@ -280,7 +281,6 @@
           {:else}
             <span class="badge {s.status}">{s.status}</span>
           {/if}
-          {#if s.phase}<span class="badge phase {s.phase}" title="work phase set by the session">{s.phase}</span>{/if}
         </div>
         <p class="path" title={s.cwd}>{short(s.cwd)}</p>
         <dl>
@@ -538,13 +538,13 @@
   .card:hover { transform:translateY(-2px); border-color:#35405a; }
   .card.attn { border-color:var(--warn); box-shadow:0 0 0 1px var(--warn) inset, 0 8px 30px -12px rgba(251,191,36,.35); }
   .top { display:flex; justify-content:space-between; align-items:center; gap:10px; }
-  h2 { font-size:16px; margin:0; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:4px 0; overflow-wrap:anywhere; }
+  h2 { font-size:16px; margin:0; min-width:0; flex:1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 0; overflow-wrap:anywhere; }
   h2 .tag { flex:none; white-space:nowrap; }
   .top .badge { flex:none; }
   .path { margin:4px 0 12px; color:var(--mut); font:12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .badge { padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; background:color-mix(in srgb, currentColor 16%, transparent); }
   .badge.idle { color:var(--ok); } .badge.busy { color:var(--busy); } .badge.warn { color:var(--warn); } .badge.crit { color:var(--crit); }
-  .badge.phase { border:1px solid currentColor; background:none; margin-left:6px; text-transform:uppercase; font-size:11px; }
+  .badge.phase { border:1px solid currentColor; background:none; margin-left:auto; margin-right:-4px; text-transform:uppercase; font-size:11px; }
   .badge.phase.done { color:var(--ok); }
   .badge.phase.chat { border-color:transparent; opacity:.55; }
   .badge.busy::before { content:''; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:currentColor; animation:pulse 1.2s infinite; }
