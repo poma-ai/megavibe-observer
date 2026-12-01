@@ -271,37 +271,34 @@
     {#each sorted as s (s.host + s.sessionId)}
       <article class="card" class:attn={attnDeep(s)} role="button" tabindex="0" onclick={() => openDetail(s)}
         onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(s); } }}>
+        {#if s.attention}<p class="why first">{s.attention.why}</p>{/if}
         <div class="top">
-          <h2 title={s.name}><span class="nm">{s.name}</span>{#if s.launchedBy}<span class="tag" title="started by the megavibe wrapper">megavibe</span>{/if}</h2>
-          {#if s.phase}<span class="badge phase {s.phase}" title="work phase set by the session">{s.phase}</span>{/if}
-          {#if s.attention}
-            <span class="badge warn" title={s.attention.why}>waiting</span>
-          {:else if s.diskLevel === 'critical'}
-            <span class="badge crit">blocked: disk</span>
-          {:else}
-            <span class="badge {s.status}">{s.status}</span>
-          {/if}
+          <h2 title={s.name}><span class="nm">{s.name}</span></h2>
+          <div class="badges">
+            {#if s.phase}<span class="badge phase {s.phase}" title="work phase set by the session">{s.phase}</span>{/if}
+            {#if s.attention}
+              <span class="badge warn" title={s.attention.why}>waiting</span>
+            {:else if s.diskLevel === 'critical'}
+              <span class="badge crit">blocked: disk</span>
+            {:else}
+              <span class="badge {s.status}">{s.status}</span>
+            {/if}
+          </div>
         </div>
         <p class="path" title={s.cwd}>{short(s.cwd)}</p>
-        <dl>
-          <div><dt>Host</dt><dd>{s.host}</dd></div>
-          <div class="wide"><dt>Where</dt><dd>{s.where}</dd></div>
-          <div><dt>Model</dt><dd>{s.model ?? '–'}</dd></div>
-          <div><dt>Provider</dt><dd>{s.provider ?? '–'}</dd></div>
-          <div><dt>Agents</dt><dd>{s.agents}</dd></div>
-          <div><dt>Background</dt><dd title="Shells running under the session (monitors, background commands). Approximate: misses commands started with exec.">{s.bgShells ? `~${s.bgShells} shell${s.bgShells > 1 ? 's' : ''}` : '–'}</dd></div>
-          <div><dt>Running</dt><dd>{age(s.startedAt)}</dd></div>
-        </dl>
-        {#if s.agentList?.length}
-          <ul class="agents">
-            {#each s.agentList as a}<li>{a.type ?? 'agent'}<span>{a.model ?? ''}</span></li>{/each}
-          </ul>
-        {/if}
-        {#if jobsOf(s).length}
-          <ul class="agents jobs">
-            {#each jobsOf(s) as j}<li>codex job<span>{dur(j.runningS)}{j.via === 'watcher' ? ' · context watcher' : ''}</span></li>{/each}
-          </ul>
-        {/if}
+        <p class="meta">{s.host} · {s.where}{#if s.launchedBy} <span class="tag" title="started by the megavibe wrapper">megavibe</span>{/if}</p>
+        <div class="mline">
+          <span class="mm">{s.model ?? '–'}</span>{#if s.provider}<span class="tag {s.provider}">{s.provider}</span>{/if}
+          <span class="mut run">running {age(s.startedAt)}</span>
+        </div>
+        <div class="act">
+          {#if s.agents}<span><b>{s.agents}</b> {s.agents > 1 ? 'agents' : 'agent'}</span>{/if}
+          {#if s.bgShells}<span title="Shells running under the session (monitors, background commands). Approximate: misses commands started with exec."><b>~{s.bgShells}</b> background {s.bgShells > 1 ? 'shells' : 'shell'}</span>{/if}
+        </div>
+        <ul class="agents slot">
+          {#each s.agentList ?? [] as a}<li>{a.type ?? 'agent'}<span>{a.model ?? ''}</span></li>{/each}
+          {#each jobsOf(s) as j}<li class="job">codex job<span>{dur(j.runningS)}{j.via === 'watcher' ? ' · context watcher' : ''}</span></li>{/each}
+        </ul>
         {#if kidsOf(s).length}
           <div class="subs">
             <span class="subh">Sub-sessions</span>
@@ -316,7 +313,6 @@
             {/each}
           </div>
         {/if}
-        {#if s.attention}<p class="why">{s.attention.why}</p>{/if}
       </article>
     {:else}
       <p class="empty">No live sessions.</p>
@@ -540,11 +536,21 @@
   .top { display:flex; justify-content:space-between; align-items:center; gap:10px; }
   h2 { font-size:16px; margin:0; min-width:0; flex:1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 0; overflow-wrap:anywhere; }
   h2 .tag { flex:none; white-space:nowrap; }
+  .top .badges { display:flex; align-items:center; gap:6px; }
   .top .badge { flex:none; }
-  .path { margin:4px 0 12px; color:var(--mut); font:12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .top h2 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
+  .path { margin:4px 0 0; color:var(--mut); font:12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .meta { margin:2px 0 0; color:var(--mut); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .meta .tag { margin-left:4px; }
+  .mline { display:flex; align-items:center; gap:8px; margin-top:12px; padding-top:10px; border-top:1px solid var(--line); font-size:13px; }
+  .mline .tag { margin-left:0; }
+  .mline .run { margin-left:auto; font-variant-numeric:tabular-nums; }
+  .act { display:flex; gap:14px; margin-top:8px; min-height:20px; font-size:13px; color:var(--mut); }
+  .act b { color:var(--fg); font-weight:600; }
+  .why.first { margin:0 0 12px; }
   .badge { padding:2px 10px; border-radius:999px; font-size:12px; font-weight:600; white-space:nowrap; background:color-mix(in srgb, currentColor 16%, transparent); }
   .badge.idle { color:var(--ok); } .badge.busy { color:var(--busy); } .badge.warn { color:var(--warn); } .badge.crit { color:var(--crit); }
-  .badge.phase { border:1px solid currentColor; background:none; margin-left:auto; margin-right:-4px; text-transform:uppercase; font-size:11px; }
+  .badge.phase { border:1px solid currentColor; background:none; text-transform:uppercase; font-size:11px; }
   .badge.phase.done { color:var(--ok); }
   .badge.phase.chat { border-color:transparent; opacity:.55; }
   .badge.busy::before { content:''; display:inline-block; width:6px; height:6px; margin-right:6px; border-radius:50%; background:currentColor; animation:pulse 1.2s infinite; }
@@ -557,8 +563,9 @@
   dd { margin:1px 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .agents { list-style:none; margin:12px 0 0; padding:0; display:flex; flex-wrap:wrap; gap:6px; }
   .agents li { background:#1f2a44; color:var(--busy); border-radius:8px; padding:2px 8px; font-size:12px; }
-  .jobs li { background:#2a2440; color:#c4b5fd; }
+  .agents li.job { background:#2a2440; color:#c4b5fd; }
   .tag { margin-left:8px; padding:1px 7px; border-radius:6px; font-size:11px; font-weight:500; color:var(--mut); border:1px solid var(--line); vertical-align:middle; }
+  .agents.slot { margin-top:8px; min-height:48px; align-content:flex-start; }
   .agents li span { color:var(--mut); margin-left:6px; }
   .subs { margin-top:12px; padding-top:10px; border-top:1px dashed var(--line); display:grid; gap:6px; }
   .subh { color:var(--mut); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
