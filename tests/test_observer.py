@@ -132,8 +132,12 @@ class Observer(unittest.TestCase):
                  msg(now - 60, "c", 7)]
         with open(os.path.join(proj, "stat-1.jsonl"), "w") as f:
             f.write("".join(json.dumps(d) + "\n" for d in lines))
+        with open(os.path.join(proj, "stat-1.jsonl"), "a") as f:   # ISO-shaped but not a date: must not fail the host
+            f.write(json.dumps(dict(msg(now - 30, "bad", 99), timestamp="2026-13-09T10:00:00.000Z")) + "\n")
+            f.write(json.dumps(dict(msg(now - 20, "bad2", 99), timestamp="2026-12-09T10:00:0.000Z")) + "\n")
         observer._stats.clear()
         local = json.loads(get("/api/stats")[2])["hosts"][0]
+        self.assertTrue(local["ok"])
         r = next(x for x in local["repos"] if x["repo"] == "statrepo")
         self.assertEqual((r["sessions"], r["messages"], r["tokens"]["output"]), (1, 3, 22))   # the 20-day-old line is out
         self.assertEqual(r["tools"], {"Bash": 1})
