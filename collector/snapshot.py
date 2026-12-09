@@ -379,7 +379,10 @@ def aggregate(path, since=None):
                     continue
                 first, last = first or ts, ts
                 if since:
-                    e = epoch(ts)
+                    try:
+                        e = epoch(ts)
+                    except ValueError:   # shaped like a timestamp but not a date (month 13, "10:00:0."): skip the line
+                        continue
                     if prev is not None and 0 < e - prev <= ACTIVE_GAP_S:
                         active += e - prev
                     prev = e
