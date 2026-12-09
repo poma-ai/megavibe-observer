@@ -118,6 +118,28 @@ class Observer(unittest.TestCase):
         all_ids = {r["sessionId"] for r in json.loads(get("/api/history?tmp=1")[2])["hosts"][0]["history"]}
         self.assertTrue({"hist-tmp", "hist-tmpdir"} <= all_ids)
 
+    def test_stats_windows_by_timestamp_and_groups_by_repo(self):
+        proj = os.path.join(TMP, "home", ".claude", "projects", "-x-statrepo")
+        os.makedirs(proj, exist_ok=True)
+        fmt = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+        now = time.time()
+
+        def msg(t, i, out, tool=None):
+            return {"type": "assistant", "timestamp": fmt(t), "cwd": "/x/statrepo", "message": {
+                "id": i, "model": "claude-x", "usage": {"output_tokens": out},
+                "content": [{"type": "tool_use", "id": "t" + i, "name": tool}] if tool else []}}
+        lines = [msg(now - 20 * 86400, "old", 1000), msg(now - 300, "a", 10, "Bash"), msg(now - 240, "b", 5),
+                 msg(now - 60, "c", 7)]
+        with open(os.path.join(proj, "stat-1.jsonl"), "w") as f:
+            f.write("".join(json.dumps(d) + "\n" for d in lines))
+        observer._stats.clear()
+        local = json.loads(get("/api/stats")[2])["hosts"][0]
+        r = next(x for x in local["repos"] if x["repo"] == "statrepo")
+        self.assertEqual((r["sessions"], r["messages"], r["tokens"]["output"]), (1, 3, 22))   # the 20-day-old line is out
+        self.assertEqual(r["tools"], {"Bash": 1})
+        self.assertEqual(r["activeS"], 240)
+        self.assertNotIn("real", [x["repo"] for x in local["repos"]])   # its only line is older than the window
+
     def test_remote_history_failure_is_reported(self):
         far = json.loads(get("/api/history")[2])["hosts"][1]
         self.assertFalse(far["ok"])

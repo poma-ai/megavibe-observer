@@ -38,6 +38,7 @@ DIST = os.path.realpath(os.environ.get("OBSERVER_DIST", os.path.join(ROOT, "ui",
 PORT = int(os.environ.get("PORT", "4747"))
 SESSION_ID = re.compile(r"^[0-9A-Za-z-]{1,64}$")
 DETAIL_TTL_S = 30
+STATS_TTL_S = 60
 LOCAL_LOCK = threading.Lock()   # the collector keeps per-run state in module globals: one local call at a time
 
 
@@ -58,7 +59,7 @@ def load_hosts():
 HOSTS = load_hosts()
 
 
-def collect(h, detail_id=None, timeout=15, history=None):
+def collect(h, detail_id=None, timeout=15, history=None, stats=False):
     """One host's snapshot (or one session's detail, or its history: history is "" or "tmp") as a dict;
     a failure becomes {ok: false, error}."""
     err = "no output"
@@ -67,6 +68,8 @@ def collect(h, detail_id=None, timeout=15, history=None):
             cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", h["ssh"], "python3", "-"]
             if detail_id:
                 cmd += ["--detail", detail_id]
+            if stats:
+                cmd += ["--stats"]
             if history is not None:
                 cmd += ["--history"] + ([history] if history else [])
             p = subprocess.run(cmd, input=SCRIPT, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -75,7 +78,9 @@ def collect(h, detail_id=None, timeout=15, history=None):
             data = json.loads(p.stdout)
         else:
             with LOCAL_LOCK:
-                if history is not None:
+                if stats:
+                    data = collector.stats()
+                elif history is not None:
                     data = collector.history(include_tmp=history == "tmp")
                 elif detail_id:
                     data = collector.detail(detail_id)
@@ -129,6 +134,22 @@ def history(include_tmp):
         result = {"hosts": list(ex.map(lambda h: collect(h, timeout=40, history=key), HOSTS))}
     with _detail_lock:
         _history[key] = {"at": time.time(), "result": result}
+    return result
+
+
+_stats = {}
+
+
+def stats():
+    """Every host's 7-day stats, cached for a minute: it parses every transcript touched in the window."""
+    with _detail_lock:
+        e = _stats.get("all")
+        if e and time.time() - e["at"] < STATS_TTL_S:
+            return e["result"]
+    with ThreadPoolExecutor(max_workers=max(1, len(HOSTS))) as ex:
+        result = {"hosts": list(ex.map(lambda h: collect(h, timeout=120, stats=True), HOSTS))}
+    with _detail_lock:
+        _stats["all"] = {"at": time.time(), "result": result}
     return result
 
 
@@ -246,6 +267,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/snapshot":
             with ThreadPoolExecutor(max_workers=max(1, len(HOSTS))) as ex:
                 return self.json({"hosts": list(ex.map(collect, HOSTS))})
+        if url.path == "/api/stats":
+            return self.json(stats())
         if url.path == "/api/history":
             return self.json(history((parse_qs(url.query).get("tmp") or [""])[0] == "1"))
         if url.path == "/api/detail":

@@ -345,11 +345,26 @@ def codex_usage():
 SLASH = re.compile(r"<command-name>/?([0-9A-Za-z_.:-]{1,64})</command-name>")
 
 
-def aggregate(path):
+_MIN = {}
+
+
+def epoch(ts):
+    """Seconds for an ISO timestamp already matched by ISO; the minute part is cached (strptime is slow on big logs)."""
+    k = ts[:16]
+    if k not in _MIN:
+        _MIN[k] = calendar.timegm(time.strptime(k, "%Y-%m-%dT%H:%M"))
+    return _MIN[k] + int(ts[17:19])
+
+
+ACTIVE_GAP_S = 600   # a pause longer than this between two lines is not counted as working time
+
+
+def aggregate(path, since=None):
     """Totals for one transcript: assistant messages (deduplicated by message.id: one reply is written as several
-    lines with the same usage), tokens, models and tool calls. Counts and names only, never text."""
+    lines with the same usage), tokens, models and tool calls. Counts and names only, never text.
+    With `since` (an ISO timestamp) lines before it are ignored and `active` (seconds of work) is measured."""
     msgs, tools_seen, skills_seen, first, last = {}, {}, {}, None, None
-    skills_slash, pending = [], None
+    skills_slash, pending, active, prev = [], None, 0, None
     with open(path, "rb") as f:
         for raw in f:
             try:
@@ -360,7 +375,14 @@ def aggregate(path):
                 continue
             ts = d.get("timestamp")
             if isinstance(ts, str) and ISO.match(ts):
+                if since and ts < since:
+                    continue
                 first, last = first or ts, ts
+                if since:
+                    e = epoch(ts)
+                    if prev is not None and 0 < e - prev <= ACTIVE_GAP_S:
+                        active += e - prev
+                    prev = e
             m = d.get("message")
             if d.get("type") == "user" and isinstance(m, dict):
                 # A skill typed as /name is no Skill tool call: it is a user line carrying <command-name>, followed
@@ -403,7 +425,7 @@ def aggregate(path):
     for n in skills_slash:
         skills[n] = skills.get(n, 0) + 1
     return {"messages": len(msgs), "tokens": tokens, "models": models, "tools": tools, "skills": skills,
-            "first": first, "last": last}
+            "first": first, "last": last, "active": active}
 
 
 def codex_for_session(cwd, first, last):
@@ -587,6 +609,73 @@ def history(include_tmp=False, limit=HISTORY_LIMIT):
             "total": len(files), "capped": len(rows) >= limit}
 
 
+def repo_of(cwd):
+    """Repository name for a working directory: a linked worktree resolves to its main repository through the
+    `.git` file (no subprocess); a directory that is gone falls back to its own name."""
+    if not isinstance(cwd, str) or not cwd:
+        return "?"
+    p = cwd.rstrip("/")
+    try:
+        with open(os.path.join(p, ".git")) as fh:
+            m = re.match(r"gitdir:\s*(.+?)/\.git/worktrees/", fh.read().strip())
+        if m:
+            p = m.group(1)
+    except (OSError, UnicodeDecodeError):
+        p = re.sub(r"/\.claude/worktrees/.*$", "", p)
+    return safe_name(os.path.basename(p) or p, "?")
+
+
+def stats(days=7):
+    """Work of the last `days` days on this host, per repository and in total: sessions, messages, tokens, models,
+    tools and working time, from transcripts and subagent logs touched in the window. Temp-dir sessions (headless
+    workers) are left out. Counts and names only, never text."""
+    cutoff = time.time() - days * 86400
+    since = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(cutoff))
+    repos, skipped = {}, 0
+
+    def bucket(name):
+        return repos.setdefault(name, {"repo": name, "sessions": 0, "messages": 0, "toolCalls": 0, "activeS": 0,
+                                       "tokens": {k: 0 for k, _ in TOKEN_KEYS}, "models": {}, "tools": {}})
+
+    def add(b, a):
+        b["messages"] += a["messages"]
+        for k in b["tokens"]:
+            b["tokens"][k] += a["tokens"][k]
+        for src, dst in ((a["models"], b["models"]), (a["tools"], b["tools"])):
+            for n, c in src.items():
+                dst[n] = dst.get(n, 0) + c
+        b["toolCalls"] += sum(a["tools"].values())
+        b["activeS"] += a["active"]
+
+    for f in glob.glob(os.path.join(HOME, ".claude/projects/*/*.jsonl")):
+        try:
+            if os.path.getmtime(f) < cutoff:
+                continue
+            if os.path.basename(os.path.dirname(f)).startswith(TMP_PROJECT) or os.path.getsize(f) > DETAIL_MAX_BYTES:
+                skipped += 1
+                continue
+            cwd = session_cwd(f)
+            if is_tmp(cwd):
+                skipped += 1
+                continue
+            a = aggregate(f, since)
+            subs = [x for x in sorted(glob.glob(os.path.join(f[:-len(".jsonl")], "subagents", "agent-*.jsonl")))[:500]
+                    if os.path.getmtime(x) >= cutoff and os.path.getsize(x) <= DETAIL_MAX_BYTES]
+            sub_aggs = [aggregate(x, since) for x in subs]
+        except OSError:
+            continue
+        if not a["messages"] and not any(x["messages"] for x in sub_aggs):
+            continue
+        b = bucket(repo_of(cwd))
+        b["sessions"] += 1
+        add(b, a)
+        for x in sub_aggs:   # subagents run alongside the main thread: their tokens count, their clock time does not
+            x["active"] = 0
+            add(b, x)
+    rows = sorted(repos.values(), key=lambda r: -r["tokens"]["output"])
+    return {"host": socket.gethostname().split(".")[0], "days": days, "since": since, "repos": rows, "skippedTmp": skipped}
+
+
 def session_row(s, parent, panes):
     pid, sid = s.get("pid"), s.get("sessionId")
     if type(pid) is not int or pid <= 1 or not alive(pid):
@@ -669,7 +758,10 @@ def main():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "--history":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--stats":
+        json.dump(stats(int(sys.argv[2]) if sys.argv[2:3] and sys.argv[2].isdigit() else 7), sys.stdout)
+        sys.stdout.write("\n")
+    elif len(sys.argv) >= 2 and sys.argv[1] == "--history":
         json.dump(history(include_tmp=sys.argv[2:3] == ["tmp"]), sys.stdout)
         sys.stdout.write("\n")
     elif len(sys.argv) == 3 and sys.argv[1] == "--detail":

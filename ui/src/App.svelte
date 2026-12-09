@@ -1,9 +1,6 @@
 <script>
   // Grafana from telemetry/metrics.sh; same port as METRICS_GRAFANA_PORT there. The host follows the page so remote access works through the same name.
   const metricsUrl = `http://${location.hostname}:47430/d/megavibe-agents`;
-  let playing = $state(false);
-  // x%, seconds per rush, start delay: each line carries a flash that rushes down it, then rests.
-  const bolts = [[4,9,0],[13,12,5],[27,10,2],[36,14,8],[47,8,3.5],[58,13,6],[66,11,1],[74,15,10],[85,9.5,4.5],[95,12.5,7]];
   let hosts = $state([]);
   let error = $state(null);
   let fetchedAt = $state(null);
@@ -75,6 +72,47 @@
     agents: sessions.reduce((n, s) => n + (s.agents ?? 0), 0),
     attention: sessions.filter(needsAttention).length,
   });
+
+  // Stats view: last 7 days from the transcripts, fetched when the view opens.
+  let view = $state('main');
+  let st = $state([]);
+  let stErr = $state(null);
+  let stLoading = $state(false);
+  async function loadStats() {
+    stLoading = true;
+    try {
+      const r = await fetch('/api/stats');
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      st = (await r.json()).hosts;
+      stErr = null;
+    } catch (e) { stErr = String(e); }
+    finally { stLoading = false; }
+  }
+  $effect(() => { if (view === 'stats') loadStats(); });
+  const sumInto = (a, b) => { for (const [k, v] of Object.entries(b)) a[k] = (a[k] ?? 0) + v; return a; };
+  const topN = (o, n) => Object.entries(o).sort((x, y) => y[1] - x[1]).slice(0, n);
+  // Heaviness in input-token equivalents (output costs ~5x input, cache writes 1.25x, cache reads 0.1x).
+  const weight = (t) => t.output * 5 + t.input + t.cacheWrite * 1.25 + t.cacheRead * 0.1;
+  const heaviness = (w) => (w >= 100e6 ? ['Extreme', 'crit'] : w >= 25e6 ? ['Heavy', 'warn'] : w >= 5e6 ? ['Moderate', 'busy'] : ['Light', 'ok']);
+  const hours = (s) => (s < 3600 ? `${Math.round(s / 60)}m` : `${(s / 3600).toFixed(1)}h`);
+  const statsAll = $derived.by(() => {
+    const repos = new Map();
+    for (const h of st) for (const r of h.repos ?? []) {
+      if (!repos.has(r.repo)) repos.set(r.repo, { repo: r.repo, sessions: 0, messages: 0, toolCalls: 0, activeS: 0, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, models: {}, tools: {} });
+      const g = repos.get(r.repo);
+      g.sessions += r.sessions; g.messages += r.messages; g.toolCalls += r.toolCalls; g.activeS += r.activeS;
+      sumInto(g.tokens, r.tokens); sumInto(g.models, r.models); sumInto(g.tools, r.tools);
+    }
+    const rows = [...repos.values()].map((g) => ({ ...g, weight: weight(g.tokens), heavy: heaviness(weight(g.tokens)) })).sort((a, b) => b.weight - a.weight);
+    const tot = { sessions: 0, messages: 0, toolCalls: 0, activeS: 0, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, models: {}, tools: {} };
+    for (const g of rows) {
+      tot.sessions += g.sessions; tot.messages += g.messages; tot.toolCalls += g.toolCalls; tot.activeS += g.activeS;
+      sumInto(tot.tokens, g.tokens); sumInto(tot.models, g.models); sumInto(tot.tools, g.tools);
+    }
+    return { rows, tot, maxW: rows[0]?.weight || 1 };
+  });
+
+  const T = $derived(statsAll.tot);
 
   // History tab: past sessions from the transcripts, fetched when the tab opens (the live poll stays small).
   let tab = $state('live');
@@ -152,14 +190,6 @@
   const short = (p) => (p ?? '').replace(/^\/Users\/[^/]+/, '~');
 </script>
 
-{#if playing}
-  <div class="gears" aria-hidden="true">
-    {#each bolts as [x, secs, delay]}
-      <i class="bolt" style="left:{x}%;--d:{secs}s;--w:{delay}s"></i>
-    {/each}
-  </div>
-{/if}
-
 <main>
   <header>
     <div>
@@ -168,12 +198,65 @@
     </div>
     <div class="actions">
       <a class="metrics" href={metricsUrl} target="_blank" rel="noopener noreferrer">Metrics ↗</a>
-      <button class="metrics play" class:on={playing} onclick={() => (playing = !playing)} aria-pressed={playing} aria-label={playing ? 'Stop flashes' : 'Play flashes'} title={playing ? 'Stop' : 'Play'}>{playing ? '❚❚' : '▶'}</button>
+      <button class="metrics play" onclick={() => (view = 'stats')}>Stats</button>
     </div>
   </header>
 
   {#if error}<p class="banner">Server unreachable: {error}</p>{/if}
 
+  {#if view === 'stats'}
+    <section class="sv">
+      <div class="svhead">
+        <button class="back" onclick={() => (view = 'main')}>← Back</button>
+        <h2>Last 7 days</h2>
+        {#if stLoading}<span class="mut">Reading transcripts…</span>{/if}
+      </div>
+      {#if stErr}<p class="err">Could not load stats: {stErr}</p>{/if}
+      {#each st.filter((h) => !h.ok) as h}<p class="err">{h.name}: {h.error}</p>{/each}
+      <div class="stats">
+        <div class="stat"><span class="n">{T.sessions}</span><span class="l">sessions</span></div>
+        <div class="stat"><span class="n">{hours(T.activeS)}</span><span class="l">working time</span></div>
+        <div class="stat"><span class="n">{compact(T.messages)}</span><span class="l">assistant messages</span></div>
+        <div class="stat"><span class="n">{compact(T.toolCalls)}</span><span class="l">tool calls</span></div>
+      </div>
+      <div class="sgrid">
+        <div class="scard"><h3>Tokens</h3>
+          <ul class="sbars">
+            {#each tokenRows as [k, label]}
+              <li><span class="bn">{label}</span><span class="bar"><i style="width:{(T.tokens[k] / Math.max(...Object.values(T.tokens), 1)) * 100}%"></i></span><span class="bv">{compact(T.tokens[k])}</span></li>
+            {/each}
+          </ul>
+        </div>
+        <div class="scard"><h3>Models <span class="mut">(messages)</span></h3>
+          <ul class="sbars">
+            {#each topN(T.models, 8) as [n, c]}
+              <li><span class="bn" title={n}>{n}</span><span class="bar"><i style="width:{(c / Math.max(...Object.values(T.models), 1)) * 100}%"></i></span><span class="bv">{compact(c)}</span></li>
+            {:else}<li class="mut">none</li>{/each}
+          </ul>
+        </div>
+        <div class="scard"><h3>Tools <span class="mut">(calls)</span></h3>
+          <ul class="sbars">
+            {#each topN(T.tools, 10) as [n, c]}
+              <li><span class="bn" title={n}>{n}</span><span class="bar"><i style="width:{(c / Math.max(...Object.values(T.tools), 1)) * 100}%"></i></span><span class="bv">{compact(c)}</span></li>
+            {:else}<li class="mut">none</li>{/each}
+          </ul>
+        </div>
+      </div>
+      <h3 class="rh">Repositories by heaviness</h3>
+      <p class="note">Weighted tokens in input-token equivalents: output ×5, cache write ×1.25, cache read ×0.1. Light &lt; 5M, Moderate &lt; 25M, Heavy &lt; 100M, Extreme above. Working time counts gaps up to 10 min between events; subagent tokens are included.</p>
+      <ul class="repos">
+        {#each statsAll.rows as g (g.repo)}
+          <li>
+            <div class="rtop"><b>{g.repo}</b><span class="badge {g.heavy[1]}">{g.heavy[0]}</span><span class="mut">{compact(g.weight)} weighted</span></div>
+            <span class="bar"><i class="w {g.heavy[1]}" style="width:{(g.weight / statsAll.maxW) * 100}%"></i></span>
+            <div class="rmeta mut">{g.sessions} session{g.sessions === 1 ? "" : "s"} · {hours(g.activeS)} · {compact(g.tokens.output)} out · {compact(g.tokens.cacheRead)} cache read · {compact(g.toolCalls)} tool calls · {topN(g.models, 2).map(([n]) => n.replace(/^claude-/, '')).join(', ')}</div>
+          </li>
+        {:else}
+          {#if !stLoading}<li class="empty">No sessions in the last 7 days.</li>{/if}
+        {/each}
+      </ul>
+    </section>
+  {:else}
   <div class="toolbar">
     <nav class="tabs" aria-label="View">
       <button class:on={tab === 'live'} onclick={() => (tab = 'live')}>Live</button>
@@ -320,6 +403,7 @@
   </section>
   {/if}
 
+  {/if}
 </main>
 
 <svelte:window onkeydown={(e) => { if (e.key === 'Escape') { if (selected) closeDetail(); else if (group) group = null; } }} />
@@ -504,11 +588,6 @@
   .metrics { color:var(--mut); border:1px solid var(--line); border-radius:999px; padding:5px 14px; text-decoration:none; font-size:13px; }
   .actions { display:flex; gap:8px; align-items:center; }
   .play { background:none; cursor:pointer; font:inherit; font-size:13px; }
-  .play.on { color:#86efac; border-color:#2f6b4a; }
-  .gears { position:fixed; inset:0; z-index:0; pointer-events:none; overflow:hidden; }
-  .bolt { position:absolute; top:0; bottom:0; width:1px; overflow:hidden; }
-  .bolt::after { content:''; position:absolute; left:0; right:0; top:0; height:14vh; background:linear-gradient(to bottom, rgba(255,32,200,0), rgba(255,32,200,.95)); box-shadow:0 0 7px 1px rgba(255,32,200,.55); transform:translateY(-100%); animation:rush var(--d) cubic-bezier(.5,0,1,.6) var(--w) infinite; }
-  @keyframes rush { 0% { transform:translateY(-100%); opacity:1; } 8% { transform:translateY(calc(100vh)); opacity:1; } 9%,100% { transform:translateY(calc(100vh)); opacity:0; } }
   main { position:relative; z-index:1; }
   .metrics:hover { color:var(--fg); background:var(--card2); border-color:#35405a; }
   .sub { margin:2px 0 0; color:var(--mut); font-size:13px; }
@@ -625,6 +704,23 @@
   .tabs button { background:none; border:1px solid var(--line); color:var(--mut); border-radius:999px; padding:5px 16px; cursor:pointer; font:inherit; }
   .tabs button.on { color:var(--fg); background:var(--card2); border-color:#35405a; }
   .hist { margin-top:12px; }
+  .sv { margin-top:12px; }
+  .svhead { display:flex; align-items:center; gap:12px; }
+  .svhead h2 { flex:none; font-size:18px; }
+  .back { background:none; border:1px solid var(--line); color:var(--mut); border-radius:999px; padding:5px 14px; cursor:pointer; font:inherit; font-size:13px; }
+  .back:hover { color:var(--fg); background:var(--card2); border-color:#35405a; }
+  .sgrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; }
+  .scard { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; }
+  .scard h3, .rh { font-size:13px; margin:0 0 10px; }
+  .rh { margin:22px 0 4px; font-size:15px; }
+  .sbars { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
+  .sbars li { display:grid; grid-template-columns:130px 1fr 52px; align-items:center; gap:10px; font-size:13px; }
+  .repos { list-style:none; margin:12px 0 0; padding:0; display:grid; gap:10px; }
+  .repos li { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 16px; display:grid; gap:8px; }
+  .rtop { display:flex; align-items:center; gap:10px; }
+  .rtop .mut { margin-left:auto; font-size:12px; }
+  .rmeta { font-size:12px; }
+  .bar i.w.ok { background:var(--ok); } .bar i.w.warn { background:var(--warn); } .bar i.w.crit { background:var(--crit); }
   .hbar { display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin-bottom:12px; color:var(--mut); }
   .hbar input[type=search] { background:var(--card); border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:6px 10px; min-width:240px; font:inherit; }
   .hlist { list-style:none; margin:0; padding:0; display:grid; gap:6px; }
